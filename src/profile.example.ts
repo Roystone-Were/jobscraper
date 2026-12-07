@@ -36,6 +36,9 @@ Target roles: <titles you want>. Not looking for: <roles, seniority or fields to
  *     keywords: ["agronomist", "agronomy", "crop"],
  *     // Optional: scholarship alerts too (src/scholarships.ts).
  *     scholarships: `Study wanted: fully funded Master's ...\n\nScoring (integer 1-10):\n- 9-10: ...\n- 1-2: ...`,
+ *     // Optional: also score open intakes from the training watch (src/trainings.ts,
+ *     // needs FIRECRAWL_API_KEY) with the scholarships text above.
+ *     trainings: true,
  *   }
  */
 export const EXTRA_PROFILES: ExtraProfile[] = [];

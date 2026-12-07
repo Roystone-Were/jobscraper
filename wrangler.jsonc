@@ -49,7 +49,10 @@
     "AI_SCORING": "on",
     "MIN_SCORE": "6",
     // Safety cap per day (free allowance covers ~1,000). Over it, keywords are used.
-    "AI_DAILY_LIMIT": "600"
+    "AI_DAILY_LIMIT": "600",
+    // Firecrawl credits per day (free plan: 1,000 a month). Planned use is about 20 a
+    // day: Himalayas every 3 h (8) + training pages (8) + the Monday search (4).
+    "FIRECRAWL_DAILY_LIMIT": "30"
   },
 
   "observability": { "enabled": true }

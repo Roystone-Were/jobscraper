@@ -34,6 +34,8 @@ export const SOURCE_LABELS: Record<Job["source"], string> = {
   linkedin: "LinkedIn",
   opportunitydesk: "Opportunity Desk",
   ofa: "Opportunities For Africans",
+  // Training watch (src/trainings.ts): alerts link to the provider's own page.
+  training: "their site",
 };
 
 export function formatJob(job: Job): string {

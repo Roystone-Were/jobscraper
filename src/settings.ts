@@ -18,7 +18,19 @@ export interface Settings {
   minScore: number;
 }
 
-type Key = "include_keywords" | "exclude_keywords" | "paused" | "last_run" | "ai_scoring" | "min_score" | "ai_usage" | "source_health";
+type Key =
+  | "include_keywords"
+  | "exclude_keywords"
+  | "paused"
+  | "last_run"
+  | "ai_scoring"
+  | "min_score"
+  | "ai_usage"
+  | "source_health"
+  | "firecrawl_usage"
+  | "himalayas_at"
+  /** Fingerprint of a watched training page's text (src/trainings.ts). */
+  | `training_page:${string}`;
 
 async function readAll(db: D1Database): Promise<Map<string, string>> {
   const { results } = await db.prepare("SELECT key, value FROM settings").all<{ key: string; value: string }>();

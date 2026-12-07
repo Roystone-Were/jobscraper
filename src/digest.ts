@@ -1,6 +1,6 @@
 import { getSetting, setSetting } from "./settings";
 import { escape, SOURCE_LABELS } from "./telegram";
-import type { Env, Job } from "./types";
+import { type Env, type Job, PAUSED_SOURCES } from "./types";
 
 /** Per-site fetch health, updated every run and reset weekly by the digest. */
 export interface SourceHealth {
@@ -84,7 +84,10 @@ export async function buildDigest(env: Env, now = Date.now()): Promise<string> {
 
     let icon = "✅";
     const notes: string[] = [];
-    if (!h?.lastOk || now - h.lastOk > DAY) {
+    if (PAUSED_SOURCES.has(source)) {
+      icon = "⏸️";
+      notes.push("paused (site blocks or breaks our requests; see PAUSED_SOURCES)");
+    } else if (!h?.lastOk || now - h.lastOk > DAY) {
       icon = "❌";
       notes.push(`not loading since ${ago(h?.lastOk, now)}${h?.lastError ? `: ${escape(h.lastError)}` : ""}`);
     } else if (!h.lastNonEmpty || now - h.lastNonEmpty > DAY) {
@@ -95,14 +98,14 @@ export async function buildDigest(env: Env, now = Date.now()): Promise<string> {
       notes.push("no new jobs this week");
     }
     // LinkedIn is expected to be rate-limited part of the time; only flag heavy failure.
-    if (h && h.ok + h.fail > 0) {
+    if (h && h.ok + h.fail > 0 && icon !== "⏸️") {
       const failRate = h.fail / (h.ok + h.fail);
       if (failRate > (source === "linkedin" ? 0.8 : 0.3)) {
         if (icon === "✅") icon = "⚠️";
         notes.push(`${Math.round(failRate * 100)}% of checks failed`);
       }
     }
-    if (icon !== "✅") problems++;
+    if (icon !== "✅" && icon !== "⏸️") problems++;
 
     const trend = s?.last_week ? ` (prev week ${s.last_week})` : "";
     lines.push(
@@ -187,7 +190,7 @@ export async function buildDaily(env: Env, minScore: number, now = Date.now()): 
 
   const h = JSON.parse(health ?? "{}") as Health;
   const down = (Object.entries(h) as [Job["source"], SourceHealth][])
-    .filter(([, s]) => !s.lastOk || now - s.lastOk > DAY / 4)
+    .filter(([src, s]) => !PAUSED_SOURCES.has(src) && (!s.lastOk || now - s.lastOk > DAY / 4))
     .map(([src]) => SOURCE_LABELS[src] ?? src);
 
   const out = [

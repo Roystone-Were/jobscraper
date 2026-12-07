@@ -1,4 +1,6 @@
-import { cleanText, formatNairobi, type Job, USER_AGENT } from "../types";
+import { scrape } from "../firecrawl";
+import { getSetting, setSetting } from "../settings";
+import { cleanText, type Env, formatNairobi, type Job, USER_AGENT } from "../types";
 
 // Remote job boards, for remote help-desk / IT support roles open to someone
 // in Kenya. They list every field, so only IT-looking titles are kept here;
@@ -31,10 +33,32 @@ interface HimalayasJob {
   guid?: string;
 }
 
-export async function fetchHimalayas(): Promise<Job[]> {
-  const res = await fetch(HIMALAYAS, { headers: { "User-Agent": USER_AGENT, Accept: "application/json" } });
-  if (!res.ok) throw new Error(`himalayas -> HTTP ${res.status}`);
-  return parseHimalayas((await res.json()) as { jobs?: HimalayasJob[] });
+/**
+ * Himalayas answers Cloudflare's IPs with HTTP 429 (since ~10 Nov 2026), so
+ * it is read through Firecrawl, at most every HIMALAYAS_EVERY (~240 credits a
+ * month); in between its rotation slot returns nothing. Without a Firecrawl
+ * key it falls back to a direct fetch.
+ */
+const HIMALAYAS_EVERY = 3 * 3_600_000;
+
+export async function fetchHimalayas(env: Env): Promise<Job[]> {
+  if (!env.FIRECRAWL_API_KEY) {
+    const res = await fetch(HIMALAYAS, { headers: { "User-Agent": USER_AGENT, Accept: "application/json" } });
+    if (!res.ok) throw new Error(`himalayas -> HTTP ${res.status}`);
+    return parseHimalayas((await res.json()) as { jobs?: HimalayasJob[] });
+  }
+  const now = Date.now();
+  const last = Number(await getSetting(env.DB, "himalayas_at")) || 0;
+  if (now - last < HIMALAYAS_EVERY) return [];
+  await setSetting(env.DB, "himalayas_at", String(now));
+  const body = await scrape(env, HIMALAYAS, "rawHtml", now);
+  let json: { jobs?: HimalayasJob[] };
+  try {
+    json = JSON.parse(body);
+  } catch {
+    throw new Error(`himalayas -> not JSON (via firecrawl): ${body.slice(0, 80)}`);
+  }
+  return parseHimalayas(json);
 }
 
 export function parseHimalayas(json: { jobs?: HimalayasJob[] }): Job[] {

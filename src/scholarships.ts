@@ -15,7 +15,8 @@ export const SCHOLARSHIP_FEEDS: (Feed & { name: string })[] = [
   { name: "ofa:training", source: "ofa", url: "https://www.opportunitiesforafricans.com/category/training-and-conferences/feed/", splitCompany: false },
 ];
 
-const SOURCES = new Set<string>(SCHOLARSHIP_FEEDS.map((f) => f.source));
+// "training": open intakes from the training watch (src/trainings.ts).
+const SOURCES = new Set<string>([...SCHOLARSHIP_FEEDS.map((f) => f.source), "training"]);
 export const isScholarship = (job: Pick<Job, "source">) => SOURCES.has(job.source);
 /** For stored ids ("ofa:<guid>"), e.g. pending alerts. */
 export const isScholarshipId = (id: string) => SOURCES.has(id.split(":")[0]);
@@ -32,7 +33,10 @@ const OTHER_COUNTRY =
 /** Cheap title checks so obvious misfits don't use the AI or a page fetch. */
 export function worthScoring(job: Job, now: number): boolean {
   if (job.deadlineAt && job.deadlineAt < now) return false;
-  if (NOT_AN_OFFER.test(job.title) || OTHER_COUNTRY.test(job.title)) return false;
+  // Offers the AI read off a watched training page are offers by definition
+  // (e.g. "1 Million Devs For Africa"); web search results are not.
+  const fromPage = job.id.startsWith("training:") && !job.id.startsWith("training:web:");
+  if ((!fromPage && NOT_AN_OFFER.test(job.title)) || OTHER_COUNTRY.test(job.title)) return false;
   return !(OTHER_LEVEL.test(job.title) && !MASTERS.test(job.title));
 }
 

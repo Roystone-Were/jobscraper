@@ -31,7 +31,8 @@ export interface Job {
     | "kisumu"
     | "linkedin"
     | "opportunitydesk"
-    | "ofa";
+    | "ofa"
+    | "training";
   title: string;
   company?: string;
   location?: string;
@@ -89,6 +90,11 @@ export interface ExtraProfile {
    * and score bands for it ("- 9-10: ..." down to "- 1-2: ...").
    */
   scholarships?: string;
+  /**
+   * Also score open intakes found by the training watch (src/trainings.ts)
+   * with the `scholarships` text. Needs FIRECRAWL_API_KEY.
+   */
+  trainings?: boolean;
 }
 
 export interface Env {
@@ -104,6 +110,8 @@ export interface Env {
   LINKEDIN_PUSH_KEY?: string;
   /** Approved ReliefWeb API appname. Unset = ReliefWeb sources fail and show in health. */
   RELIEFWEB_APPNAME?: string;
+  /** Firecrawl API key (fc-...). Unset = Himalayas and the training watch are off. */
+  FIRECRAWL_API_KEY?: string;
 
   INCLUDE_KEYWORDS: string;
   EXCLUDE_KEYWORDS: string;
@@ -120,7 +128,21 @@ export interface Env {
   MIN_SCORE: string;
   /** Max AI calls per Nairobi day before falling back to keywords. */
   AI_DAILY_LIMIT: string;
+  /** Max Firecrawl credits per Nairobi day (free plan: 1,000 a month). */
+  FIRECRAWL_DAILY_LIMIT: string;
 }
+
+/**
+ * Sources that fail from Cloudflare for reasons on the site's side. Their
+ * parsers stay, but the rotation skips them (they can still be tested with
+ * &secondary=<name>) and the daily/weekly reports show them as paused instead
+ * of broken. Re-check now and then; delete the line once a site is fixed.
+ */
+export const PAUSED_SOURCES: ReadonlySet<string> = new Set([
+  "kenyajob", // HTTP 403 to Cloudflare IPs; never in the rotation
+  "jkuat", // HTTP 526: server omits its Sectigo intermediate certificate (since Oct 2026)
+  "nyeri", // HTTP 526: chain ends at the old Comodo "AAA Certificate Services" root
+]);
 
 export const USER_AGENT =
   "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/128.0 Safari/537.36";

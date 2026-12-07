@@ -19,11 +19,12 @@ import { fetchUnTalent } from "./sources/untalent";
 import { fetchLinkedIn, queueLinkedIn, readLinkedInInbox } from "./sources/linkedin";
 import { fetchMyJobMag } from "./sources/myjobmag";
 import { COUNTY_FEEDS, fetchRss, KIAMBU_FEED, RSS_FEEDS } from "./sources/rss";
-import { markAlertSent, pendingAlerts, scoreExtraProfiles } from "./extra";
+import { markAlertSent, pendingAlerts, scoreExtraProfiles, scoreTrainings } from "./extra";
+import { type PageResult, searchOffers, watchPages } from "./trainings";
 import { EXTRA_PROFILES } from "./profile";
 import { isScholarship, isScholarshipId, SCHOLARSHIP_FEEDS } from "./scholarships";
 import { formatJob, jobKeyboard, openKeyboard, sendTelegram, tg } from "./telegram";
-import { type Env, type Job, splitList } from "./types";
+import { type Env, type Job, PAUSED_SOURCES, splitList } from "./types";
 
 /**
  * Max Telegram messages per run. Anything over this stays unseen and is sent
@@ -56,6 +57,7 @@ const EXTRA_SENDS_PER_RUN = 5;
  * in practice it is 48.
  */
 const SECONDARY_PER_RUN = 6;
+
 const SECONDARY: { name: string; fetch: (env: Env) => Promise<Job[]> }[] = [
   { name: "fuzu:latest", fetch: () => fetchFuzu(FUZU_PAGES.latest) },
   { name: "psc", fetch: fetchPsc },
@@ -98,6 +100,8 @@ export default {
       ctx.waitUntil(
         sendWeeklyDigest(env, (html) => sendTelegram(env.TELEGRAM_BOT_TOKEN, env.TELEGRAM_CHAT_ID, html)),
       );
+      // Weekly web search for new free trainings (src/trainings.ts).
+      ctx.waitUntil(trainingWatch(env, controller.scheduledTime, { search: true }).catch((e) => console.error("training search", e)));
       return;
     }
     if (controller.cron === DAILY_CRON) {
@@ -106,6 +110,8 @@ export default {
           sendTelegram(env.TELEGRAM_BOT_TOKEN, env.TELEGRAM_CHAT_ID, await buildDaily(env, s.minScore)),
         ),
       );
+      // Training pages, daily; matches go out with the next run.
+      ctx.waitUntil(trainingWatch(env, controller.scheduledTime, {}).catch((e) => console.error("training watch", e)));
       return;
     }
     if (controller.cron === EVENING_CRON) {
@@ -217,6 +223,21 @@ export default {
       return Response.json(scored);
     }
 
+    // GET /trainings?key=<RUN_KEY> runs the training watch by hand (Firecrawl credits!):
+    // &page=cybershujaa for one page, &force=1 to re-read unchanged pages,
+    // &search=1 for the weekly search instead, &score=0 to list offers without scoring.
+    if (url.pathname === "/trainings" && authorized) {
+      const q = url.searchParams;
+      return Response.json(
+        await trainingWatch(env, Date.now(), {
+          search: q.get("search") === "1",
+          only: q.get("page") ?? undefined,
+          force: q.get("force") === "1",
+          score: q.get("score") !== "0",
+        }),
+      );
+    }
+
     // GET /setup?key=<RUN_KEY> points the bot's webhook here and registers the command menu.
     if (url.pathname === "/setup" && authorized) {
       const token = env.TELEGRAM_BOT_TOKEN;
@@ -255,9 +276,11 @@ async function run(env: Env, now: Date, forceAll = false, skipLinkedIn = false, 
   if (secondary && secondary !== "all") {
     for (const s of SECONDARY.filter((s) => s.name === secondary)) tasks.push({ name: s.name, fetch: () => s.fetch(env) });
   } else {
-    const take = secondary === "all" ? SECONDARY.length : Math.min(SECONDARY_PER_RUN, SECONDARY.length);
+    // Paused sources can still be tested by name (&secondary=jkuat) above.
+    const rotation = SECONDARY.filter((s) => !PAUSED_SOURCES.has(s.name));
+    const take = secondary === "all" ? rotation.length : Math.min(SECONDARY_PER_RUN, rotation.length);
     for (let i = 0; i < take; i++) {
-      const s = SECONDARY[(tenMin * take + i) % SECONDARY.length];
+      const s = rotation[(tenMin * take + i) % rotation.length];
       tasks.push({ name: s.name, fetch: () => s.fetch(env) });
     }
   }
@@ -548,6 +571,57 @@ async function markSeen(db: D1Database, jobs: Job[], now: number): Promise<void>
 }
 
 const nairobiDay = (d: Date) => new Date(d.getTime() + 3 * 3_600_000).toISOString().slice(0, 10);
+
+/**
+ * AI scores per training-watch run. With up to 8 page reads and 8 AI page
+ * readings that keeps the cron invocation well under the 50-request limit.
+ */
+const TRAINING_SCORES_PER_RUN = 15;
+
+/**
+ * Training watch (src/trainings.ts): reads the watched pages (or, with
+ * `search`, runs the weekly search) and scores the open offers for profiles
+ * with `trainings` set. Matches wait in profile_alerts and are sent by the
+ * next run. Off without FIRECRAWL_API_KEY, AI scoring, or such a profile.
+ */
+async function trainingWatch(
+  env: Env,
+  nowMs: number,
+  opts: { search?: boolean; only?: string; force?: boolean; score?: boolean },
+): Promise<{ skipped?: string; pages?: PageResult[]; offers?: number; scored?: number; unscored?: number; errors: string[] }> {
+  const settings = await loadSettings(env);
+  if (!env.FIRECRAWL_API_KEY) return { skipped: "FIRECRAWL_API_KEY not set", errors: [] };
+  if (!EXTRA_PROFILES.some((p) => p.trainings && p.scholarships)) return { skipped: "no profile with trainings", errors: [] };
+  if (!settings.aiScoring || !env.AI || settings.paused) return { skipped: "AI scoring off or paused", errors: [] };
+
+  const now = new Date(nowMs);
+  const errors: string[] = [];
+  let aiLeft = await aiBudgetLeft(env, now);
+  let posts: Job[];
+  let pages: PageResult[] | undefined;
+  let commit: ((name: string) => Promise<void>) | undefined;
+  if (opts.search) {
+    const r = await searchOffers(env, nowMs);
+    posts = r.posts;
+    errors.push(...r.errors);
+  } else {
+    const r = await watchPages(env, nowMs, aiLeft, opts);
+    ({ posts, pages, commit } = r);
+    aiLeft -= r.aiCalls;
+    if (r.aiCalls) await recordAiUsage(env, now, r.aiCalls);
+  }
+  if (opts.score === false) return { pages, offers: posts.length, errors };
+
+  const { calls, unscored } = await scoreTrainings(
+    env.DB, env.AI, posts, settings.minScore, nowMs, Math.min(TRAINING_SCORES_PER_RUN, aiLeft), errors,
+  );
+  if (calls) await recordAiUsage(env, now, calls);
+  // A page is marked as read only when all its offers were scored; otherwise
+  // tomorrow's run reads it again and scores the rest.
+  if (commit && !unscored) for (const p of pages ?? []) await commit(p.name);
+  for (const e of [...errors, ...(pages ?? []).flatMap((p) => (p.error ? [`${p.name}: ${p.error}`] : []))]) console.error("training", e);
+  return { pages, offers: posts.length, scored: calls, unscored, errors };
+}
 
 async function aiBudgetLeft(env: Env, now: Date): Promise<number> {
   const limit = Number(env.AI_DAILY_LIMIT) || 600;

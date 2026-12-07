@@ -111,13 +111,51 @@ export async function scoreExtraProfiles(
   return calls;
 }
 
-async function scoreScholarshipFor(db: D1Database, ai: Ai, p: ExtraProfile, original: Job, minScore: number, now: number): Promise<void> {
+/**
+ * Scores open intakes from the training watch (src/trainings.ts) for every
+ * profile with `trainings` set, once each; matches wait in profile_alerts and
+ * go out with the next run, like scholarship alerts. Posts without `details`
+ * get their page fetched first. Stops at `maxCalls` AI calls; returns the
+ * number made. Posts left unscored are reported in `errors`.
+ */
+export async function scoreTrainings(
+  db: D1Database,
+  ai: Ai,
+  posts: Job[],
+  minScore: number,
+  now: number,
+  maxCalls: number,
+  errors: string[],
+): Promise<{ calls: number; unscored: number }> {
+  let calls = 0;
+  let unscored = 0;
+  for (const p of EXTRA_PROFILES.filter((p) => p.trainings && p.scholarships)) {
+    const todo = posts.map(withDeadline).filter((j) => worthScoring(j, now));
+    const scored = await alreadyScored(db, p.key, todo);
+    for (const post of todo.filter((j) => !scored.has(j.id) && !(j.fingerprint && scored.has(j.fingerprint)))) {
+      if (calls >= maxCalls) {
+        unscored++;
+        continue;
+      }
+      calls++;
+      try {
+        await scoreScholarshipFor(db, ai, p, post, p.minScore ?? minScore, now, !post.details);
+      } catch (e) {
+        unscored++;
+        errors.push(`${p.key} training: ${e}`);
+      }
+    }
+  }
+  return { calls, unscored };
+}
+
+async function scoreScholarshipFor(db: D1Database, ai: Ai, p: ExtraProfile, original: Job, minScore: number, now: number, fetchPage = true): Promise<void> {
   const post: Job = { ...original };
   // The feed has only the opening lines; eligibility and funding are on the page.
-  post.details = (await fetchDetails(post)).text;
+  if (fetchPage) post.details = (await fetchDetails(post)).text;
   const s = await scoreScholarship(ai, post, p);
   Object.assign(post, { score: s.score, scoreReason: s.reason, strengths: s.strengths, gaps: s.gaps });
-  const message = s.score >= minScore ? `<b>${escape(p.label)}</b> · 🎓 Scholarship\n${formatJob(post)}` : null;
+  const message = s.score >= minScore ? `<b>${escape(p.label)}</b> · 🎓 ${post.source === "training" ? "Training" : "Scholarship"}\n${formatJob(post)}` : null;
   await record(db, p, post, s.score, now, message);
 }
 

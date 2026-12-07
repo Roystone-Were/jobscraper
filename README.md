@@ -11,7 +11,8 @@ Checks Kenyan job sources and sends good matches to Telegram. Runs free on Cloud
   and eTalent-hosted boards such as People Foco Agency (`ETALENT_BOARDS` in `src/sources/boards.ts`),
   and freehire.me's free API (Kenya jobs from company hiring systems such as Workday and Zoho Recruit;
   `src/sources/freehire.ts`), and remote boards for IT roles open to Kenya: Himalayas, We Work
-  Remotely and Jobicy (`src/sources/remote.ts`; only IT/support titles are kept).
+  Remotely and Jobicy (`src/sources/remote.ts`; only IT/support titles are kept). Himalayas blocks
+  Cloudflare's IPs, so it is read through Firecrawl every 3 hours (see below).
 - **LinkedIn:** fetched by a PC on a Task Scheduler timer and pushed to the Worker (LinkedIn blocks
   Cloudflare's IPs). See [`pc/README.md`](pc/README.md).
 - Runs every 10 minutes (hourly 11 pm–7 am Nairobi). Kenyajob.com is parsed but disabled:
@@ -52,6 +53,7 @@ npm run db:init
 npx wrangler secret put TELEGRAM_BOT_TOKEN
 npx wrangler secret put TELEGRAM_CHAT_ID
 npx wrangler secret put RUN_KEY        # any random string, used for manual test runs
+npx wrangler secret put FIRECRAWL_API_KEY  # optional: Himalayas + training watch (see below)
 ```
 
 ### 5. Set what you're looking for
@@ -123,6 +125,23 @@ their own CV summary, score bands, pay ranges and keywords (`ExtraProfile` in `s
   Jobs from the last 14 days are checked too, so a new profile isn't limited to future postings.
 - Their alerts are sent first in a run (at most 5); the daily round-up and `/` commands stay yours.
 - Upgrading an older database: `npx wrangler d1 execute job-scraper --remote --file=migrations/006_profile_alerts.sql`
+
+### Training watch (Firecrawl)
+Free or sponsored IT trainings rarely have feeds, so a profile with `trainings: true` (and a
+`scholarships` text to score them with) also gets alerts from `src/trainings.ts`:
+
+- **Daily at 07:00 Nairobi**, each page in `TRAINING_PAGES` (CyberShujaa, ALX, Power Learn Project,
+  eMobilis, Ajira, AfNOG, the Communications Authority, ICT Authority) is read. Only a page whose
+  text changed goes to the AI, which lists the intakes open on it; each is then scored like a
+  scholarship and alerted once (a 🎓 Training alert, sent with the next run).
+- **Mondays**, a web search (`TRAINING_SEARCHES`, past week only) looks for new offers elsewhere.
+- Pages are read through [Firecrawl](https://firecrawl.dev) (`src/firecrawl.ts`), which also reads
+  Himalayas. Free plan: 1,000 credits a month, no card; a page costs 1 credit (even if the site
+  errors), a search 2. Planned use is ~20 a day; `FIRECRAWL_DAILY_LIMIT` (default 30) is a hard
+  stop. Set the key with `npx wrangler secret put FIRECRAWL_API_KEY`; without it, both are off.
+- Test by hand (uses credits): `/trainings?key=<RUN_KEY>&page=cybershujaa&score=0` lists the
+  offers on one page; drop `&score=0` to score them, add `&force=1` to re-read an unchanged page,
+  or use `&search=1` for the weekly search.
 
 ## Second look & closing dates
 Jobs scoring 3+ get a second AI look on the full job text: from the feed when it carries it

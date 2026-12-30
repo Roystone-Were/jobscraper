@@ -87,8 +87,8 @@ const SECONDARY: { name: string; fetch: (env: Env) => Promise<Job[]> }[] = [
 /** LINKEDIN_KEYWORDS_ROTATING searches added to each PC push (see GET /linkedin). */
 const LINKEDIN_ROTATING_PER_PUSH = 4;
 
-/** Mondays 08:00 Nairobi (05:00 UTC). Must match the second cron in wrangler.jsonc. */
-export const DIGEST_CRON = "0 5 * * 1";
+/** Mondays 08:00 Nairobi (05:00 UTC); Cloudflare's weekdays start at 1 = Sunday. Must match wrangler.jsonc. */
+export const DIGEST_CRON = "0 5 * * 2";
 /** Daily 07:00 Nairobi (04:00 UTC) round-up. Must match wrangler.jsonc. */
 export const DAILY_CRON = "0 4 * * *";
 /** Daily 18:00 Nairobi (15:00 UTC) near-miss list. Must match wrangler.jsonc. */

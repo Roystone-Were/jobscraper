@@ -5,6 +5,9 @@ node_modules/
 # Personal CV profile for AI scoring (see src/profile.example.ts)
 src/profile.ts
 
+# Work spreadsheets kept in this folder (the repo is public)
+*.xlsx
+
 # Local copies of Cloudflare secrets (never commit)
 .secrets/
 

@@ -6,13 +6,14 @@ Checks Kenyan job sources and sends good matches to Telegram. Runs free on Cloud
   Corporate Staffing, UNTalent (UN IT & Telecom, Kenya), Impactpool.
 - **Rotating, 6 per run:** Fuzu (latest + IT category), Public Service Commission, ICT Authority,
   Government Advertising Agency (national government adverts; PDF adverts are read before scoring), JKUAT, Nakuru, Kiambu, Nyamira, Meru, Nyeri and Kisumu county boards, Telegram channels
-  (`src/sources/telegram.ts`), and 18 employers'
+  (`src/sources/telegram.ts`), and 16 employers'
   careers boards via their public ATS APIs (`src/sources/employers.ts`, Kenya-located jobs only),
   and eTalent-hosted boards such as People Foco Agency (`ETALENT_BOARDS` in `src/sources/boards.ts`),
   and freehire.me's free API (Kenya jobs from company hiring systems such as Workday and Zoho Recruit;
   `src/sources/freehire.ts`), and remote boards for IT roles open to Kenya: Himalayas, We Work
   Remotely and Jobicy (`src/sources/remote.ts`; only IT/support titles are kept). Himalayas blocks
-  Cloudflare's IPs, so it is read through Firecrawl every 3 hours (see below).
+  Cloudflare's IPs, so it is read through Firecrawl every 3 hours (see below), as is Opportunities
+  for Young Kenyans every 6 hours.
 - **LinkedIn:** fetched by a PC on a Task Scheduler timer and pushed to the Worker (LinkedIn blocks
   Cloudflare's IPs). See [`pc/README.md`](pc/README.md).
 - Runs every 10 minutes (hourly 11 pm–7 am Nairobi). Kenyajob.com is parsed but disabled:
@@ -136,8 +137,8 @@ Free or sponsored IT trainings rarely have feeds, so a profile with `trainings: 
   scholarship and alerted once (a 🎓 Training alert, sent with the next run).
 - **Mondays**, a web search (`TRAINING_SEARCHES`, past week only) looks for new offers elsewhere.
 - Pages are read through [Firecrawl](https://firecrawl.dev) (`src/firecrawl.ts`), which also reads
-  Himalayas. Free plan: 1,000 credits a month, no card; a page costs 1 credit (even if the site
-  errors), a search 2. Planned use is ~20 a day; `FIRECRAWL_DAILY_LIMIT` (default 30) is a hard
+  Himalayas and Opportunities for Young Kenyans. Free plan: 1,000 credits a month, no card; a page costs 1 credit (even if the site
+  errors), a search 2. Planned use is ~24 a day; `FIRECRAWL_DAILY_LIMIT` (default 30) is a hard
   stop. Set the key with `npx wrangler secret put FIRECRAWL_API_KEY`; without it, both are off.
 - Test by hand (uses credits): `/trainings?key=<RUN_KEY>&page=cybershujaa&score=0` lists the
   offers on one page; drop `&score=0` to score them, add `&force=1` to re-read an unchanged page,
@@ -162,6 +163,11 @@ Upgrading an older database: `npx wrangler d1 execute job-scraper --remote --fil
 Every day at 07:00 Nairobi (or `/today`): jobs checked and alerts sent in the last 24 h, the best
 matches, and near misses that scored just under your threshold. At 18:00 a short "Today's maybes"
 list sends the day's near misses (only if there are any); each list covers the time since the other.
+
+Both the round-up and the Monday report list only real faults (`findFaults` in `src/digest.ts`): checks that
+keep failing, tracked per board, and sites that load but stopped giving jobs or employer names.
+
+Upgrading an older database: `npx wrangler d1 execute job-scraper --remote --file=migrations/007_first_seen_index.sql`
 
 ## Telegram commands & buttons
 Each alert has **⭐ Save**, **👎 Not interested** (collapses it, with Undo) and **Open job** buttons.

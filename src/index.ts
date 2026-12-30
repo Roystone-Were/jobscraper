@@ -356,8 +356,9 @@ async function run(env: Env, now: Date, forceAll = false, skipLinkedIn = false, 
   // First time a source returns results: with AI scoring on, its current jobs
   // are scored like any others (only good matches are sent, so no flood). With
   // AI off, they are recorded silently instead of alerting on every listing.
-  const knownSources = await sourcesWithHistory(env.DB);
-  const seeding = settings.aiScoring ? [] : unseen.filter((j) => !knownSources.has(j.source));
+  // (The lookup reads the whole table, so it is only made when needed.)
+  const knownSources = settings.aiScoring ? null : await sourcesWithHistory(env.DB);
+  const seeding = knownSources ? unseen.filter((j) => !knownSources.has(j.source)) : [];
   const candidates = unseen.filter((j) => !seeding.includes(j));
 
   const include = settings.include.map(keywordRegex);

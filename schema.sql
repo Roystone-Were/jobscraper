@@ -18,6 +18,7 @@ CREATE INDEX IF NOT EXISTS idx_seen_jobs_source ON seen_jobs (source);
 CREATE INDEX IF NOT EXISTS idx_seen_jobs_fingerprint ON seen_jobs (fingerprint);
 CREATE INDEX IF NOT EXISTS idx_seen_jobs_short_key ON seen_jobs (short_key);
 CREATE INDEX IF NOT EXISTS idx_seen_jobs_status ON seen_jobs (status);
+CREATE INDEX IF NOT EXISTS idx_seen_jobs_first_seen ON seen_jobs (first_seen);
 
 -- Overrides set from Telegram (/add, /exclude, /pause ...). Missing keys fall
 -- back to the vars in wrangler.jsonc.

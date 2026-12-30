@@ -9,7 +9,9 @@ const API = "https://freehire.me/api/v1/jobs/search?countries=KE&sort=posted_at&
 
 interface FreehireJob {
   public_slug?: string;
+  /** The employer's page; empty since late Nov 2026, when only apply_url (a redirect to it) is given. */
   url?: string;
+  apply_url?: string;
   title?: string;
   company?: string;
   location?: string;
@@ -30,13 +32,20 @@ export async function fetchFreehire(): Promise<Job[]> {
   return parseFreehire(json);
 }
 
+/** Worldwide jobs list 100+ countries; keep the part that matters. */
+function shortLocation(s: string): string {
+  const places = s.split(", ");
+  return places.length > 6 && /\bKenya\b/.test(s) ? `Kenya and ${places.length - 1} other places` : s.slice(0, 200);
+}
+
 export function parseFreehire(json: { data?: FreehireJob[] }): Job[] {
   const jobs: Job[] = [];
   for (const j of json.data ?? []) {
-    if (!j.public_slug || !j.title || !j.url || j.closed_at || j.reality?.fake_freshness) continue;
+    const url = j.url || j.apply_url;
+    if (!j.public_slug || !j.title || !url || j.closed_at || j.reality?.fake_freshness) continue;
 
     const text = cleanText(j.description ?? "");
-    const location = cleanText(j.location ?? "") || (j.work_mode === "remote" ? "Remote" : "Kenya");
+    const location = shortLocation(cleanText(j.location ?? "")) || (j.work_mode === "remote" ? "Remote" : "Kenya");
     const posted = j.posted_at ? new Date(j.posted_at) : undefined;
 
     jobs.push({
@@ -49,7 +58,7 @@ export function parseFreehire(json: { data?: FreehireJob[] }): Job[] {
       details: text.slice(0, 3000) || undefined,
       posted: posted && !Number.isNaN(posted.getTime()) ? formatNairobi(posted) : undefined,
       // Their links carry ?utm_source=freehire.me; the employer's page is the same without it.
-      url: j.url.replace(/[?&]utm_source=freehire\.me$/, ""),
+      url: url.replace(/[?&]utm_source=freehire\.me$/, ""),
     });
   }
   return jobs;

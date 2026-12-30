@@ -13,21 +13,27 @@ export function parseBrighterMonday(html: string): Job[] {
   const cards = html.split('data-cy="listing-cards-components"').slice(1);
 
   for (const card of cards) {
+    // The link's own text; the <p> after it is the employer.
     const link = card.match(
-      /href="(https:\/\/www\.brightermonday\.co\.ke\/listings\/([^"]+))"[\s\S]*?data-cy="listing-title-link"[\s\S]*?<p[^>]*>([\s\S]*?)<\/p>/,
+      /href="(https:\/\/www\.brightermonday\.co\.ke\/listings\/([^"]+))"[^>]*?data-cy="listing-title-link"[\s\S]*?>([^<]+)<\/a>/,
     );
     if (!link) continue;
 
-    const company = card.match(/<p class="text-sm text-blue-700[^"]*">([\s\S]*?)<\/p>/);
-    const location = card.match(/<span\s+class="[^"]*bg-brand-secondary-100[^"]*">([\s\S]*?)<\/span>/);
-    const posted = card.match(/<p class="[^"]*text-gray-700 text-loading-animate">([^<]*ago)<\/p>/);
-    const desc = card.match(/<p class="text-sm font-normal text-gray-700 md:text-gray-500[^"]*">([\s\S]*?)<\/p>/);
+    // Layout since 4 Nov 2026.
+    // Employers with a company page are links; the rest are plain spans.
+    const employer = card.match(/<(a|span)\b[^>]*class="truncate text-text-(?:link|secondary)[^"]*"[^>]*>([\s\S]*?)<\/\1>/);
+    const company = employer ? cleanText(employer[2]) : undefined;
+    const desc = card.match(/data-cy="description-tile"[^>]*>\s*<p[^>]*>([\s\S]*?)<\/p>/);
+    const posted = card.match(/Posted\s+([^<]*ago|today|yesterday)/i);
+    // Icon + text, in order: location, job type, pay.
+    const location = card.match(/<span class="inline-flex items-center gap-1"><svg[\s\S]*?<\/svg>([^<]+)<\/span>/);
 
     jobs.push({
       id: `brightermonday:${link[2]}`,
       source: "brightermonday",
       title: cleanText(link[3]),
-      company: company ? cleanText(company[1]) : undefined,
+      // Unnamed employers must not look like one employer to the duplicate check.
+      company: company && !/^anonymous employer$/i.test(company) ? company : undefined,
       location: location ? cleanText(location[1]) : undefined,
       posted: posted ? cleanText(posted[1]) : undefined,
       description: desc ? cleanText(desc[1]) : undefined,

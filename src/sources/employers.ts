@@ -16,17 +16,16 @@ export const EMPLOYERS: { name: string; ats: Ats; slug: string }[] = [
   { name: "IDinsight", ats: "ashby", slug: "idinsight" },
   { name: "Sun King", ats: "pinpoint", slug: "sunking" },
   { name: "Amref Health Africa", ats: "smartrecruiters", slug: "AmrefHealthAfrica4" },
-  { name: "Apollo Agriculture", ats: "lever", slug: "apolloagriculture" },
   { name: "CIMMYT", ats: "workable", slug: "cimmyt-1" },
   { name: "Cellulant", ats: "bamboohr", slug: "cellulant" },
   { name: "GiveDirectly", ats: "bamboohr", slug: "givedirectly" },
   { name: "Busara Center", ats: "bamboohr", slug: "busara" },
   { name: "Africa's Talking", ats: "bamboohr", slug: "africastalking" },
   { name: "Poa Internet", ats: "bamboohr", slug: "poainternet" },
-  // Added 2026-10-19. Tala and Koko had no Kenya jobs then but hire in Nairobi.
+  // Added 2026-10-19. Tala had no Kenya jobs then but hires in Nairobi.
+  // Removed 2026-12-30, boards gone (HTTP 404): Apollo Agriculture, Koko Networks.
   { name: "Thunes", ats: "greenhouse", slug: "thunes" },
   { name: "Tala", ats: "lever", slug: "tala" },
-  { name: "Koko Networks", ats: "lever", slug: "kokonetworks" },
 ];
 
 const KENYA = /kenya|nairobi|mombasa|kisumu|nakuru|eldoret|thika|kiambu|machakos|homa ?bay|\bKE\b/i;

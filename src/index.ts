@@ -3,7 +3,7 @@ import { COMMANDS, handleUpdate } from "./bot";
 import { fingerprint, shortKey } from "./dedupe";
 import { fetchDetails, fetchPdfText, hasDetailPage, isPdfAdvert, pdfExcerpt } from "./details";
 import { csgBand, verifiedAiSalary } from "./salary";
-import { buildDaily, buildEvening, recordHealth, sendWeeklyDigest, sourceOfTask } from "./digest";
+import { buildDaily, buildEvening, recordHealth, sendWeeklyDigest } from "./digest";
 import { getSetting, keywordRegex, loadSettings, setSetting } from "./settings";
 import { fetchBrighterMonday } from "./sources/brightermonday";
 import { fetchCorporateStaffing } from "./sources/corporatestaffing";
@@ -18,7 +18,8 @@ import { fetchReliefWeb, RELIEFWEB_FILTERS } from "./sources/reliefweb";
 import { fetchUnTalent } from "./sources/untalent";
 import { fetchLinkedIn, queueLinkedIn, readLinkedInInbox } from "./sources/linkedin";
 import { fetchMyJobMag } from "./sources/myjobmag";
-import { COUNTY_FEEDS, fetchRss, KIAMBU_FEED, RSS_FEEDS } from "./sources/rss";
+import { COUNTY_FEEDS, fetchOyk, fetchRss, KIAMBU_FEED, RSS_FEEDS } from "./sources/rss";
+import { NotDue } from "./firecrawl";
 import { markAlertSent, pendingAlerts, scoreExtraProfiles, scoreTrainings } from "./extra";
 import { type PageResult, searchOffers, watchPages } from "./trainings";
 import { EXTRA_PROFILES } from "./profile";
@@ -153,7 +154,7 @@ export default {
         const now = Date.now();
         const keyword = url.searchParams.get("keyword") ?? "";
         const parsed = await queueLinkedIn(env.DB, await request.text(), now);
-        await recordHealth(env.DB, now, [{ source: "linkedin", jobs: parsed }]);
+        await recordHealth(env.DB, now, [{ check: "linkedin", jobs: parsed }]);
         return Response.json({ keyword, parsed });
       }
       // Every push runs all of LINKEDIN_KEYWORDS, then the next few rotating
@@ -264,6 +265,7 @@ async function run(env: Env, now: Date, forceAll = false, skipLinkedIn = false, 
   for (const feed of RSS_FEEDS) {
     tasks.push({ name: feed.source, fetch: () => fetchRss(feed) });
   }
+  tasks.push({ name: "oyk", fetch: () => fetchOyk(env) });
   for (const q of splitList(env.MYJOBMAG_QUERIES)) {
     tasks.push({ name: `myjobmag:${q}`, fetch: () => fetchMyJobMag(q) });
   }
@@ -312,6 +314,7 @@ async function run(env: Env, now: Date, forceAll = false, skipLinkedIn = false, 
   const byId = new Map<string, Job>();
   results.forEach((r, i) => {
     if (r.status === "rejected") {
+      if (r.reason instanceof NotDue) return;
       errors.push(`${tasks[i].name}: ${r.reason}`);
       return;
     }
@@ -329,10 +332,11 @@ async function run(env: Env, now: Date, forceAll = false, skipLinkedIn = false, 
   await recordHealth(
     env.DB,
     now.getTime(),
-    results.map((r, i) => ({
-      source: sourceOfTask(tasks[i].name),
-      ...(r.status === "fulfilled" ? { jobs: r.value.length } : { error: String(r.reason) }),
-    })),
+    results.flatMap((r, i): Parameters<typeof recordHealth>[2] => {
+      const check = tasks[i].name;
+      if (r.status === "fulfilled") return [{ check, jobs: r.value.length, employers: r.value.filter((j) => j.company).length }];
+      return r.reason instanceof NotDue ? [] : [{ check, error: String(r.reason) }];
+    }),
   );
 
   // The same job often appears on several boards; keep the first copy.

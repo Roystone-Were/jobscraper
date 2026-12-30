@@ -1,5 +1,4 @@
-import { scrape } from "../firecrawl";
-import { getSetting, setSetting } from "../settings";
+import { claimTurn, scrape } from "../firecrawl";
 import { cleanText, type Env, formatNairobi, type Job, USER_AGENT } from "../types";
 
 // Remote job boards, for remote help-desk / IT support roles open to someone
@@ -36,7 +35,7 @@ interface HimalayasJob {
 /**
  * Himalayas answers Cloudflare's IPs with HTTP 429 (since ~10 Nov 2026), so
  * it is read through Firecrawl, at most every HIMALAYAS_EVERY (~240 credits a
- * month); in between its rotation slot returns nothing. Without a Firecrawl
+ * month); in between its rotation slot is skipped (NotDue). Without a Firecrawl
  * key it falls back to a direct fetch.
  */
 const HIMALAYAS_EVERY = 3 * 3_600_000;
@@ -48,9 +47,7 @@ export async function fetchHimalayas(env: Env): Promise<Job[]> {
     return parseHimalayas((await res.json()) as { jobs?: HimalayasJob[] });
   }
   const now = Date.now();
-  const last = Number(await getSetting(env.DB, "himalayas_at")) || 0;
-  if (now - last < HIMALAYAS_EVERY) return [];
-  await setSetting(env.DB, "himalayas_at", String(now));
+  await claimTurn(env, "himalayas_at", HIMALAYAS_EVERY, now);
   const body = await scrape(env, HIMALAYAS, "rawHtml", now);
   let json: { jobs?: HimalayasJob[] };
   try {

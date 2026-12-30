@@ -2,12 +2,14 @@ import { getSetting, setSetting } from "./settings";
 import { escape, SOURCE_LABELS } from "./telegram";
 import { type Env, type Job, PAUSED_SOURCES } from "./types";
 
-/** Per-site fetch health, updated every run and reset weekly by the digest. */
-export interface SourceHealth {
+/** Fetch health of one check (a site, or one board or feed of it), updated every run; counters reset weekly. */
+export interface CheckHealth {
   /** Last fetch that returned HTTP OK (unix ms). */
   lastOk?: number;
-  /** Last fetch that returned at least one job — catches layout changes. */
+  /** Last fetch that returned at least one job: catches layout changes. */
   lastNonEmpty?: number;
+  /** Last fetch where a job named its employer: catches partial layout changes. */
+  lastEmployer?: number;
   lastError?: string;
   lastErrorAt?: number;
   /** Counters since the last digest. */
@@ -15,11 +17,16 @@ export interface SourceHealth {
   fail: number;
   empty: number;
 }
-export type Health = Partial<Record<Job["source"], SourceHealth>>;
+/** Keyed by task name: "jobwebkenya", "employer:jumia", "fuzu:it"... */
+export type Health = Record<string, CheckHealth>;
 
 const DAY = 86_400_000;
+const HOUR = 3_600_000;
 
-/** Task names look like "jobwebkenya", "linkedin:IT support" or "myjobmag:query". */
+/** Boards that often have no open adverts, so finding none is not a fault. */
+const OFTEN_EMPTY = new Set<Job["source"]>(["psc", "icta", "nakuru", "kiambu", "nyamira", "meru", "kisumu", "etalent", "employer"]);
+
+/** Task names look like "jobwebkenya", "employer:jumia" or "myjobmag:query". */
 export function sourceOfTask(name: string): Job["source"] {
   const base = name.split(":")[0];
   return (base === "myjobmag" ? "myjobmag-ke" : base) as Job["source"];
@@ -28,11 +35,13 @@ export function sourceOfTask(name: string): Job["source"] {
 export async function recordHealth(
   db: D1Database,
   now: number,
-  outcomes: { source: Job["source"]; jobs?: number; error?: string }[],
+  outcomes: { check: string; jobs?: number; employers?: number; error?: string }[],
 ): Promise<void> {
   const health = JSON.parse((await getSetting(db, "source_health")) ?? "{}") as Health;
   for (const o of outcomes) {
-    const h = (health[o.source] ??= { ok: 0, fail: 0, empty: 0 });
+    // Before 30 Dec 2026 all boards of a source shared one entry.
+    if (o.check.includes(":")) delete health[o.check.split(":")[0]];
+    const h = (health[o.check] ??= { ok: 0, fail: 0, empty: 0 });
     if (o.error !== undefined) {
       h.fail++;
       h.lastError = o.error.slice(0, 160);
@@ -42,6 +51,7 @@ export async function recordHealth(
       h.lastOk = now;
       if (o.jobs) h.lastNonEmpty = now;
       else h.empty++;
+      if (o.employers) h.lastEmployer = now;
     }
   }
   await setSetting(db, "source_health", JSON.stringify(health));
@@ -49,9 +59,50 @@ export async function recordHealth(
 
 const ago = (t: number | undefined, now: number) => {
   if (!t) return "never";
-  const h = Math.round((now - t) / 3_600_000);
+  const h = Math.round((now - t) / HOUR);
   return h < 1 ? "just now" : h < 48 ? `${h} h ago` : `${Math.round(h / 24)} days ago`;
 };
+
+/**
+ * Hours LinkedIn may go without a push before it counts as a fault. The work
+ * PC pushes 07:00-19:00 and may be off at the weekend (Friday 19:00 to Monday 07:00 = 60 h).
+ */
+const linkedInGrace = (now: number) => ([0, 1].includes(new Date(now + 3 * HOUR).getUTCDay()) ? 62 : 25);
+
+/**
+ * What is really wrong, one line per fault: checks that keep failing, and
+ * sites that load but stopped giving jobs or employers. A check that simply
+ * hasn't had its turn is not a fault, nor is a board with no open adverts.
+ */
+export function findFaults(health: Health, now: number): string[] {
+  const faults: string[] = [];
+  const bySource = new Map<Job["source"], CheckHealth[]>();
+  for (const [check, h] of Object.entries(health)) {
+    const source = sourceOfTask(check);
+    if (PAUSED_SOURCES.has(source) || PAUSED_SOURCES.has(check)) continue;
+    bySource.set(source, [...(bySource.get(source) ?? []), h]);
+    const board = check.includes(":") ? ` (${check.slice(check.indexOf(":") + 1)})` : "";
+    const name = `<b>${escape((SOURCE_LABELS[source] ?? source) + board)}</b>`;
+    const failing = (h.lastErrorAt ?? 0) > (h.lastOk ?? 0);
+    if (source === "linkedin") {
+      if (now - (h.lastOk ?? 0) > linkedInGrace(now) * HOUR) faults.push(`${name}: nothing from the work PC since ${ago(h.lastOk, now)}`);
+    } else if (failing && now - (h.lastOk ?? 0) > DAY) {
+      faults.push(`${name}: not loading, last worked ${ago(h.lastOk, now)}: ${escape(h.lastError ?? "")}`);
+    } else if (h.ok + h.fail >= 10 && h.fail > h.ok) {
+      faults.push(`${name}: ${Math.round((100 * h.fail) / (h.ok + h.fail))}% of checks failed, last: ${escape(h.lastError ?? "")}`);
+    }
+  }
+  for (const [source, checks] of bySource) {
+    const last = (f: "lastOk" | "lastNonEmpty" | "lastEmployer") => Math.max(0, ...checks.map((h) => h[f] ?? 0));
+    const name = `<b>${escape(SOURCE_LABELS[source] ?? source)}</b>`;
+    if (source !== "linkedin" && !OFTEN_EMPTY.has(source) && last("lastOk") - last("lastNonEmpty") > 3 * DAY) {
+      faults.push(`${name}: loads, but no jobs read since ${ago(last("lastNonEmpty") || undefined, now)} (layout may have changed)`);
+    } else if (last("lastEmployer") && last("lastNonEmpty") - last("lastEmployer") > DAY) {
+      faults.push(`${name}: jobs have had no employer name since ${ago(last("lastEmployer"), now)} (layout may have changed)`);
+    }
+  }
+  return faults;
+}
 
 export async function buildDigest(env: Env, now = Date.now()): Promise<string> {
   const week = now - 7 * DAY;
@@ -69,65 +120,48 @@ export async function buildDigest(env: Env, now = Date.now()): Promise<string> {
     .all<{ source: Job["source"]; this_week: number; last_week: number; alerts: number; last_new: number }>();
   const stats = new Map(results.map((r) => [r.source, r]));
   const health = JSON.parse((await getSetting(env.DB, "source_health")) ?? "{}") as Health;
+  const faults = findFaults(health, now);
 
-  const lines: string[] = [];
-  let problems = 0;
+  const active: string[] = [];
+  const quiet: string[] = [];
+  const paused: string[] = [];
   let totalJobs = 0;
   let totalAlerts = 0;
-
   for (const [source, label] of Object.entries(SOURCE_LABELS) as [Job["source"], string][]) {
+    // The training watch reads its pages separately and has no health entry.
+    if (source === "training") continue;
     const s = stats.get(source);
-    const h = health[source];
-    const jobs = s?.this_week ?? 0;
-    totalJobs += jobs;
+    totalJobs += s?.this_week ?? 0;
     totalAlerts += s?.alerts ?? 0;
-
-    let icon = "✅";
-    const notes: string[] = [];
-    if (PAUSED_SOURCES.has(source)) {
-      icon = "⏸️";
-      notes.push("paused (site blocks or breaks our requests; see PAUSED_SOURCES)");
-    } else if (!h?.lastOk || now - h.lastOk > DAY) {
-      icon = "❌";
-      notes.push(`not loading since ${ago(h?.lastOk, now)}${h?.lastError ? `: ${escape(h.lastError)}` : ""}`);
-    } else if (!h.lastNonEmpty || now - h.lastNonEmpty > DAY) {
-      icon = "⚠️";
-      notes.push(`loads but 0 jobs found since ${ago(h.lastNonEmpty, now)} (layout may have changed)`);
-    } else if (jobs === 0) {
-      icon = "⚠️";
-      notes.push("no new jobs this week");
-    }
-    // LinkedIn is expected to be rate-limited part of the time; only flag heavy failure.
-    if (h && h.ok + h.fail > 0 && icon !== "⏸️") {
-      const failRate = h.fail / (h.ok + h.fail);
-      if (failRate > (source === "linkedin" ? 0.8 : 0.3)) {
-        if (icon === "✅") icon = "⚠️";
-        notes.push(`${Math.round(failRate * 100)}% of checks failed`);
-      }
-    }
-    if (icon !== "✅" && icon !== "⏸️") problems++;
-
-    const trend = s?.last_week ? ` (prev week ${s.last_week})` : "";
-    lines.push(
-      `${icon} <b>${escape(label)}</b>: ${jobs} jobs${trend} · ${s?.alerts ?? 0} alerts · last new ${ago(s?.last_new, now)}` +
-        (notes.length ? `\n      ↳ ${notes.join("; ")}` : ""),
-    );
+    if (PAUSED_SOURCES.has(source)) paused.push(escape(label));
+    else if (s?.this_week) {
+      active.push(`<b>${escape(label)}</b>: ${s.this_week} jobs${s.last_week ? ` (prev week ${s.last_week})` : ""} · ${s.alerts ?? 0} alerts`);
+    } else quiet.push(`${escape(label)} (${ago(s?.last_new, now)})`);
   }
 
-  return [
+  const out = [
     "📊 <b>Weekly job-site report</b>",
     `${totalJobs} new jobs found · ${totalAlerts} sent to you`,
-    problems ? `⚠️ ${problems} site(s) need attention` : "All sites working.",
     "",
-    ...lines,
-  ].join("\n");
+    ...(faults.length ? [`⚠️ <b>Needs attention (${faults.length})</b>`, ...faults.map((f) => `• ${f}`)] : ["✅ No faults found."]),
+    "",
+    "<b>New jobs this week</b>",
+    ...active,
+  ];
+  if (quiet.length) out.push("", `💤 <b>Nothing new this week</b> (last new job): ${quiet.join(", ")}`);
+  if (paused.length) out.push("", `⏸️ <b>Paused</b>: ${paused.join(", ")}`);
+  return out.join("\n");
 }
 
 /** Monday digest: send, then reset the weekly counters. */
 export async function sendWeeklyDigest(env: Env, send: (html: string) => Promise<void>): Promise<void> {
   await send(await buildDigest(env));
   const health = JSON.parse((await getSetting(env.DB, "source_health")) ?? "{}") as Health;
-  for (const h of Object.values(health)) if (h) Object.assign(h, { ok: 0, fail: 0, empty: 0 });
+  for (const [check, h] of Object.entries(health)) {
+    // A board not checked all week has been removed from the code.
+    if (check.includes(":") && h.ok + h.fail === 0) delete health[check];
+    else Object.assign(h, { ok: 0, fail: 0, empty: 0 });
+  }
   await setSetting(env.DB, "source_health", JSON.stringify(health));
 }
 
@@ -188,10 +222,7 @@ export async function buildDaily(env: Env, minScore: number, now = Date.now()): 
     getSetting(env.DB, "source_health"),
   ]);
 
-  const h = JSON.parse(health ?? "{}") as Health;
-  const down = (Object.entries(h) as [Job["source"], SourceHealth][])
-    .filter(([src, s]) => !PAUSED_SOURCES.has(src) && (!s.lastOk || now - s.lastOk > DAY / 4))
-    .map(([src]) => SOURCE_LABELS[src] ?? src);
+  const faults = findFaults(JSON.parse(health ?? "{}") as Health, now);
 
   const out = [
     "☀️ <b>Your daily job round-up</b>",
@@ -200,6 +231,6 @@ export async function buildDaily(env: Env, minScore: number, now = Date.now()): 
     sent.results.length ? `🎯 <b>Best matches</b>\n${sent.results.map(line).join("\n")}` : "🎯 No strong matches in the last 24 h.",
   ];
   if (near.length) out.push("", ...near);
-  if (down.length) out.push("", `⚠️ Not loading for 6 h+: ${down.join(", ")} — /digest for details`);
+  if (faults.length) out.push("", "⚠️ <b>Needs attention</b>", ...faults.map((f) => `• ${f}`));
   return out.join("\n");
 }

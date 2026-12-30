@@ -35,6 +35,17 @@ async function call<T>(env: Env, path: string, body: unknown): Promise<T> {
   return (await res.json()) as T;
 }
 
+/** Thrown by a source that is read less often than its turn comes round: neither a success nor a failure. */
+export class NotDue extends Error {}
+
+/** Throws NotDue unless `every` ms have passed since the last read; otherwise starts a new period. */
+export async function claimTurn(env: Env, key: "himalayas_at" | "oyk_at", every: number, now: number): Promise<void> {
+  const last = Number(await getSetting(env.DB, key)) || 0;
+  if (now - last < every) throw new NotDue(key);
+  // Stored before the read: a failed scrape still costs a credit, so it waits too.
+  await setSetting(env.DB, key, String(now));
+}
+
 interface ScrapeResponse {
   data?: { markdown?: string; rawHtml?: string; metadata?: { statusCode?: number } };
 }

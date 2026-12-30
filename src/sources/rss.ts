@@ -1,5 +1,6 @@
 import { htmlToText } from "../details";
-import { cleanText, formatNairobi, type Job, USER_AGENT } from "../types";
+import { claimTurn, scrape } from "../firecrawl";
+import { cleanText, type Env, formatNairobi, type Job, USER_AGENT } from "../types";
 
 /** WordPress-style RSS job feeds. */
 export const RSS_FEEDS = [
@@ -15,13 +16,29 @@ export const RSS_FEEDS = [
     // Titles look like "Front Office Supervisor at MGallery Hotel Collection".
     splitCompany: true,
   },
-  {
-    source: "oyk",
-    url: "https://opportunitiesforyoungkenyans.co.ke/feed/",
-    // Titles are headlines ("Nakuru County ... Hiring Clerical Officers").
-    splitCompany: false,
-  },
 ] as const satisfies Feed[];
+
+/** Titles are headlines ("Nakuru County ... Hiring Clerical Officers"). */
+const OYK_FEED: Feed = {
+  source: "oyk",
+  url: "https://opportunitiesforyoungkenyans.co.ke/feed/",
+  splitCompany: false,
+};
+/** The feed holds the latest 10 posts, about a day's worth. */
+const OYK_EVERY = 6 * 3_600_000;
+
+/**
+ * OYK answers Cloudflare's IPs with HTTP 403 (since 9 Dec 2026), so it is read
+ * through Firecrawl (~120 credits a month). Without a key it is fetched directly.
+ */
+export async function fetchOyk(env: Env): Promise<Job[]> {
+  if (!env.FIRECRAWL_API_KEY) return fetchRss(OYK_FEED);
+  const now = Date.now();
+  await claimTurn(env, "oyk_at", OYK_EVERY, now);
+  const xml = await scrape(env, OYK_FEED.url, "rawHtml", now);
+  if (!xml.includes("<item>")) throw new Error(`oyk -> not a feed (via firecrawl): ${xml.slice(0, 80)}`);
+  return parseRss(xml, OYK_FEED);
+}
 
 export interface Feed {
   source: Job["source"];

@@ -29,6 +29,7 @@ type Key =
   | "source_health"
   | "firecrawl_usage"
   | "himalayas_at"
+  | "oyk_at"
   /** Fingerprint of a watched training page's text (src/trainings.ts). */
   | `training_page:${string}`;
 
